@@ -1,15 +1,15 @@
 # Review a pull request with GitHub Actions
 
-This example runs a single Comanda model step on a pull request diff and saves
-the Markdown review as a workflow artifact.
+This example reviews a pull request diff with Comanda and DeepSeek Flash, then
+saves the Markdown review as a workflow artifact.
 
 ## Set up and run
 
 1. Copy `code-review.yml` to `.github/workflows/comanda-code-review.yml` and
    `review.yaml` to `.github/comanda/review.yaml` in your repository. Commit
    both files to the default branch. Enable Actions if you are using a fork.
-2. Add `OPENAI_API_KEY` under **Settings → Secrets and variables → Actions**.
-   Use a key with access to `gpt-4.1-mini`.
+2. Add `DEEPSEEK_API_KEY` under **Settings → Secrets and variables → Actions**.
+   Use a DeepSeek API key with access to `deepseek-flash`.
 3. Open **Actions → Comanda code review → Run workflow**. Select the default
    branch and enter a pull request number from this repository.
 4. Download `comanda-review` from the completed run to read `review.md`.
@@ -22,7 +22,7 @@ diff as input and never executes code from the PR. Only the review step receives
 the model secret. It writes the Comanda configuration to a private temporary
 file and removes it when the step exits.
 
-To use another OpenAI model, change `model` in `.github/comanda/review.yaml`
+To use another DeepSeek model, change `model` in `.github/comanda/review.yaml`
 and the model name in the workflow's `Generate review report` step. For another
 provider, change the provider configuration and the repository secret used by
 that step as well.

@@ -52,16 +52,16 @@ jobs:
       - name: Generate review report
         env:
           COMANDA_ENV: ${{ runner.temp }}/comanda-review-config.yaml
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         shell: bash
         run: |
-          if [[ -z "$OPENAI_API_KEY" ]]; then
-            echo 'Set the OPENAI_API_KEY repository secret before running this workflow.' >&2
+          if [[ -z "$DEEPSEEK_API_KEY" ]]; then
+            echo 'Set the DEEPSEEK_API_KEY repository secret before running this workflow.' >&2
             exit 1
           fi
           umask 077
           trap 'rm -f -- "$COMANDA_ENV"' EXIT
-          jq -n '{providers: {openai: {api_key: env.OPENAI_API_KEY, models: [{name: "gpt-4.1-mini", type: "external", modes: ["text"]}]}}}' \
+          jq -n '{providers: {deepseek: {api_key: env.DEEPSEEK_API_KEY, models: [{name: "deepseek-flash", type: "external", modes: ["text"]}]}}}' \
             > "$COMANDA_ENV"
           "$RUNNER_TEMP/comanda" process .github/comanda/review.yaml --runtime-dir "$RUNNER_TEMP" < "$RUNNER_TEMP/pr.diff"
           # Comanda can log a processing error without returning a nonzero status.
