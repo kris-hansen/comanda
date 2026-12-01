@@ -4,6 +4,7 @@
 package graphviewer
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/kris-hansen/comanda/utils/knowledgegraph"
 	"github.com/kris-hansen/comanda/utils/semanticmemory"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 // OpenQuerier opens a read-only graph query session for namespace. A blank
@@ -29,12 +32,13 @@ type API struct {
 
 // NewAPI creates a graph navigation API with these endpoints:
 //
-//	GET /api/v1/overview?namespace=<name>&scope=<all|database>
+//	GET /api/v1/overview?namespace=<name>&scope=<all|code|database|guidance>
 //	GET /api/v1/graph?namespace=<name>
-//	GET /api/v1/search?q=<text>&limit=<n>&namespace=<name>
+//	GET /api/v1/search?q=<text>&limit=<n>&namespace=<name>&scope=<layer>
+//	GET /api/v1/document?node_id=<id>&namespace=<name>
 //	GET /api/v1/query?question=<text>&namespace=<name>
-//	GET /api/v1/neighbors?focus=<node-id-or-name>&limit=<n>&offset=<n>&namespace=<name>&scope=<all|database>
-//	GET /api/v1/subgraph?focus=<node-id-or-name>&depth=1..3&namespace=<name>&scope=<all|database>
+//	GET /api/v1/neighbors?focus=<node-id-or-name>&limit=<n>&offset=<n>&namespace=<name>&scope=<all|code|database|guidance>
+//	GET /api/v1/subgraph?focus=<node-id-or-name>&depth=1..3&namespace=<name>&scope=<all|code|database|guidance>
 //
 // scope=database switches overview/neighbors/subgraph into the database-only
 // view: overview returns the schema/table architecture map instead of
@@ -67,6 +71,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.handleOverview(w, r)
 	case "/api/v1/graph":
 		a.handleGraph(w, r)
+	case "/api/v1/document":
+		a.handleDocument(w, r)
 	case "/api/v1/search":
 		a.handleSearch(w, r)
 	case "/api/v1/query":
@@ -136,13 +142,16 @@ func (a *API) handleAnnotations(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleOverview(w http.ResponseWriter, r *http.Request) {
-	databaseOnly := strings.TrimSpace(r.URL.Query().Get("scope")) == "database"
+	scope := r.URL.Query().Get("scope")
 	a.withQuerier(w, r, func(q *knowledgegraph.Querier) {
 		var overview *knowledgegraph.Overview
 		var err error
-		if databaseOnly {
+		switch scope {
+		case "database":
 			overview, err = q.DatabaseOverview(r.Context())
-		} else {
+		case "guidance":
+			overview, err = q.GuidanceOverview(r.Context())
+		default:
 			overview, err = q.Overview(r.Context())
 		}
 		if err != nil {
@@ -182,7 +191,7 @@ func (a *API) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := parseBoundedInt(r.URL.Query().Get("limit"), 20, 1, 50)
 	a.withQuerier(w, r, func(q *knowledgegraph.Querier) {
-		nodes, err := q.FindNodes(r.Context(), query, limit)
+		nodes, err := q.FindLayerNodes(r.Context(), query, limit, r.URL.Query().Get("scope"))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -238,7 +247,7 @@ func (a *API) handleNeighbors(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := parseBoundedInt(r.URL.Query().Get("limit"), 160, 1, 500)
 	offset := parseBoundedInt(r.URL.Query().Get("offset"), 0, 0, 1_000_000)
-	databaseOnly := strings.TrimSpace(r.URL.Query().Get("scope")) == "database"
+	scope := r.URL.Query().Get("scope")
 	a.withQuerier(w, r, func(q *knowledgegraph.Querier) {
 		node, err := resolveFocus(r.Context(), q, focus)
 		if err != nil {
@@ -246,8 +255,8 @@ func (a *API) handleNeighbors(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var page *knowledgegraph.NeighborPage
-		if databaseOnly {
-			page, err = q.NeighborPageKinds(r.Context(), *node, limit, offset, knowledgegraph.DatabaseNodeKinds)
+		if kinds := knowledgegraph.LayerNodeKinds(scope); kinds != nil {
+			page, err = q.NeighborPageKinds(r.Context(), *node, limit, offset, kinds)
 		} else {
 			page, err = q.NeighborPage(r.Context(), *node, limit, offset)
 		}
@@ -266,7 +275,7 @@ func (a *API) handleSubgraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	depth := parseBoundedInt(r.URL.Query().Get("depth"), 1, 1, 3)
-	databaseOnly := strings.TrimSpace(r.URL.Query().Get("scope")) == "database"
+	scope := r.URL.Query().Get("scope")
 	a.withQuerier(w, r, func(q *knowledgegraph.Querier) {
 		node, err := resolveFocus(r.Context(), q, focus)
 		if err != nil {
@@ -274,8 +283,8 @@ func (a *API) handleSubgraph(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var graph *knowledgegraph.ExportGraph
-		if databaseOnly {
-			graph, err = q.ScopedExportKinds(r.Context(), []semanticmemory.GraphNode{*node}, depth, knowledgegraph.DatabaseNodeKinds)
+		if kinds := knowledgegraph.LayerNodeKinds(scope); kinds != nil {
+			graph, err = q.ScopedExportKinds(r.Context(), []semanticmemory.GraphNode{*node}, depth, kinds)
 		} else {
 			graph, err = q.ScopedExport(r.Context(), []semanticmemory.GraphNode{*node}, depth)
 		}
@@ -338,4 +347,29 @@ func VisualizationHandler(open OpenQuerier) (http.Handler, error) {
 	mux.Handle("/api/", api)
 	mux.Handle("/", http.FileServer(http.FS(assets)))
 	return mux, nil
+}
+
+var markdownRenderer = goldmark.New(goldmark.WithExtensions(extension.GFM))
+
+func (a *API) handleDocument(w http.ResponseWriter, r *http.Request) {
+	a.withQuerier(w, r, func(q *knowledgegraph.Querier) {
+		node, err := q.NodeByID(r.Context(), r.URL.Query().Get("node_id"))
+		if err == nil && (node.Kind == knowledgegraph.NodeSection || node.Kind == knowledgegraph.NodeBlock) {
+			node, err = q.NodeByID(r.Context(), "file:"+node.Path)
+		}
+		if err != nil || node.Kind != knowledgegraph.NodeDocument {
+			writeError(w, http.StatusNotFound, "Markdown document not found")
+			return
+		}
+		if node.Content == "" {
+			writeError(w, http.StatusNotFound, "No Markdown content stored; rebuild the graph if this document is not empty")
+			return
+		}
+		var html bytes.Buffer
+		if err := markdownRenderer.Convert([]byte(node.Content), &html); err != nil {
+			writeError(w, http.StatusInternalServerError, "Markdown rendering failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"path": node.Path, "html": html.String()})
+	})
 }

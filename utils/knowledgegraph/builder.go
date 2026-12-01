@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -48,7 +50,12 @@ func BuildWithRoot(scan *codebaseindex.ScanResult, namespace, root string) *Grap
 			if f.Symbols != nil {
 				summary = f.Symbols.Package
 			}
-			g.AddNode("file:"+f.Path, NodeDocument, path.Base(f.Path), f.Path, "", summary)
+			doc := g.AddNode("file:"+f.Path, NodeDocument, path.Base(f.Path), f.Path, "", summary)
+			if root != "" {
+				if src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))); err == nil {
+					doc.Content = string(src)
+				}
+			}
 			continue
 		}
 		summary := fileSummary(f)

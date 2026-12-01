@@ -261,3 +261,11 @@ recognize are conservatively skipped — they never fail extraction.
 - Hub ranking (`graph stats`) is computed at query time. Community detection,
   HTML visualization, MCP serving, and a dedicated `knowledge_graph.use`
   workflow step type are deliberately out of scope for v1.
+
+### Viewer layers and Markdown reading
+
+The viewer opens in **All / mixed**. Select **Code**, **Database**, or
+**Guidance** to change both the map and the search scope. Guidance covers
+indexed Markdown documents, not just agent instruction files. Open a document
+or a matching section and choose **Read Markdown** to see the full rendered
+document. Rebuild older graphs to populate the full-document snapshots.

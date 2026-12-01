@@ -316,19 +316,13 @@ func TestViewerUIStylesDatabaseKindsWithAccessibleControls(t *testing.T) {
 		// Node kinds filters are seeded from the compact overview kind-count
 		// metadata (not a full-graph load) as well as scoped data.
 		`Object.keys(overview.node_kind_counts||{}).forEach(k=>kinds.add(k))`,
-		// One-click Database only / All-mixed controls with accessible
-		// labels, plus per-checkbox toggle labels.
-		`id="kinds-db-only"`,
-		`id="kinds-all"`,
-		`aria-label="Show database nodes only and hide code nodes and relationships"`,
-		`aria-label="Show all node kinds, mixing code and database"`,
-		// "Database only" from a scope/component view always re-fetches the
-		// database-scoped subgraph (never checkbox-filters the already-loaded
-		// mixed page), and neighbor paging state is keyed by scope.
-		`const focus=selected||scopeFocus`,
-		`'&depth=3&scope=database'`,
-		`id+':'+(dbOnly?'db':'all')`,
-		`key.endsWith(':db')===dbOnly`,
+		`aria-label="Graph layer"`,
+		`value="all">All / mixed`,
+		`value="code">Code`,
+		`value="database">Database`,
+		`value="guidance">Guidance`,
+		`+scopeParam()`,
+		`Read Markdown`,
 		`aria-label="Toggle ${esc(kind)} nodes`,
 		`aria-hidden="true" style="color:`,
 	} {
@@ -602,3 +596,38 @@ func requestJSON(t *testing.T, api http.Handler, path string) map[string]any {
 type notFoundError struct{ namespace string }
 
 func (e *notFoundError) Error() string { return "namespace not found: " + e.namespace }
+
+func TestScopedSearchAndMarkdownReader(t *testing.T) {
+	store, err := semanticmemory.Open(filepath.Join(t.TempDir(), "graph.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, n := range []semanticmemory.GraphNode{
+		{ID: "demo|file:docs/notes.md", Kind: "document", Name: "shared notes", Path: "docs/notes.md", Content: "# Heading\n\n**shared prose**\n\n<script>unsafe()</script>\n\n## Last heading"},
+		{ID: "demo|fn", Kind: "function", Name: "shared"},
+		{ID: "demo|table", Kind: "table", Name: "shared"},
+	} {
+		n.Namespace = "demo"
+		if _, err := store.UpsertGraphNode(context.Background(), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := NewAPI(func(context.Context, string) (*knowledgegraph.Querier, func() error, error) {
+		return knowledgegraph.NewQuerier(store, "demo"), func() error { return nil }, nil
+	})
+	for scope, kind := range map[string]string{"guidance": "document", "code": "function", "database": "table"} {
+		nodes := requestJSON(t, api, "/api/v1/search?q=shared&limit=1&scope="+scope)["nodes"].([]any)
+		if len(nodes) != 1 || nodes[0].(map[string]any)["kind"] != kind {
+			t.Fatalf("%s search returned %v", scope, nodes)
+		}
+	}
+	docs := requestJSON(t, api, "/api/v1/overview?scope=guidance")["nodes"].([]any)
+	if len(docs) != 1 || docs[0].(map[string]any)["path"] != "docs/notes.md" {
+		t.Fatalf("guidance overview returned %v", docs)
+	}
+	html := requestJSON(t, api, "/api/v1/document?node_id=file:docs/notes.md")["html"].(string)
+	if !strings.Contains(html, "<strong>shared prose</strong>") || !strings.Contains(html, "<h2>Last heading</h2>") || strings.Contains(html, "<script>") {
+		t.Fatalf("unexpected rendered Markdown: %s", html)
+	}
+}

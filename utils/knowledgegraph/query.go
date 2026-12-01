@@ -768,3 +768,55 @@ func exportGraphNode(node semanticmemory.GraphNode) ExportNode {
 		EndLine: node.EndLine, Degree: node.Degree,
 	}
 }
+
+// LayerNodeKinds returns the kinds shown and searched within a viewer layer.
+func LayerNodeKinds(layer string) map[string]bool {
+	switch layer {
+	case "database":
+		return DatabaseNodeKinds
+	case "code":
+		return map[string]bool{NodeComponent: true, NodePackage: true, NodeFile: true, NodeType: true, NodeFunction: true}
+	case "guidance":
+		return map[string]bool{NodeDocument: true, NodeSection: true, NodeBlock: true, NodeConcept: true, NodeExternalResource: true}
+	default:
+		return nil
+	}
+}
+
+func (q *Querier) FindLayerNodes(ctx context.Context, query string, limit int, layer string) ([]semanticmemory.GraphNode, error) {
+	var kinds []string
+	for kind := range LayerNodeKinds(layer) {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	return q.store.GraphFindNodesKinds(ctx, q.namespace, query, limit, kinds)
+}
+
+func (q *Querier) GuidanceOverview(ctx context.Context) (*Overview, error) {
+	counts, err := q.store.GraphNodeKindCounts(ctx, q.namespace)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := q.store.GraphNodesByKind(ctx, q.namespace, NodeDocument, 1000)
+	if err != nil {
+		return nil, err
+	}
+	out := &Overview{Namespace: q.namespace, Nodes: make([]ExportNode, 0, len(nodes)), NodeKindCounts: counts, Truncated: counts[NodeDocument] > len(nodes)}
+	ids := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		out.Nodes = append(out.Nodes, exportGraphNode(n))
+		ids = append(ids, n.ID)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	edges, more, err := q.store.GraphEdgesBetweenNodes(ctx, q.namespace, ids, maxScopedEdgesPerHop)
+	if err != nil {
+		return nil, err
+	}
+	out.Truncated = out.Truncated || more
+	for _, e := range edges {
+		out.Edges = append(out.Edges, ExportEdge{Source: LocalID(e.SourceID), Target: LocalID(e.TargetID), Kind: e.Kind, Confidence: e.Confidence, Evidence: e.Evidence})
+	}
+	return out, nil
+}
