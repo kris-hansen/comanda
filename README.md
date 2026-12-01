@@ -157,6 +157,22 @@ go install github.com/kris-hansen/comanda@latest
 
 See [GitHub Releases](https://github.com/kris-hansen/comanda/releases) for prebuilt binaries for macOS, Linux, and Windows.
 
+For Windows setup, see [Windows (PowerShell)](#windows-powershell).
+
+### Windows (PowerShell)
+
+Download the [latest Windows x64 ZIP](https://github.com/kris-hansen/comanda/releases/latest/download/comanda-windows-amd64.zip) to your Downloads folder. For 32-bit Windows, download the [x86 ZIP](https://github.com/kris-hansen/comanda/releases/latest/download/comanda-windows-386.zip) and use `comanda-windows-386.zip` in the first command.
+
+```powershell
+$zip = Join-Path $env:USERPROFILE 'Downloads\comanda-windows-amd64.zip'
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\Comanda'
+Expand-Archive -LiteralPath $zip -DestinationPath $installDir
+$env:Path = "$installDir;$env:Path"
+comanda version
+```
+
+`comanda version` prints the installed version. The `Path` change above applies only to the current PowerShell session. To use Comanda in new sessions, add the directory shown by `$installDir` to your Windows user `Path`, then open a new PowerShell window.
+
 ## More capabilities
 
 - Generate and improve workflows from natural-language feedback
