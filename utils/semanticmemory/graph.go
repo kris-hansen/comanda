@@ -901,6 +901,10 @@ func (s *Store) graphNeighborPage(ctx context.Context, namespace, nodeID string,
 // GraphFindNodes looks nodes up by name, summary, and content with FTS5,
 // degrading to a LIKE search when the query cannot be expressed as FTS syntax.
 func (s *Store) GraphFindNodes(ctx context.Context, namespace, query string, limit int) ([]GraphNode, error) {
+	return s.GraphFindNodesKinds(ctx, namespace, query, limit, nil)
+}
+
+func (s *Store) GraphFindNodesKinds(ctx context.Context, namespace, query string, limit int, kinds []string) ([]GraphNode, error) {
 	namespace = normalizeNamespace(namespace)
 	if limit <= 0 {
 		limit = 10
@@ -912,17 +916,24 @@ func (s *Store) GraphFindNodes(ctx context.Context, namespace, query string, lim
 	if ftsQuery == "" {
 		return nil, nil
 	}
+	kindJSON, err := json.Marshal(kinds)
+	if err != nil {
+		return nil, fmt.Errorf("encode graph node kinds: %w", err)
+	}
+	pattern := "%" + strings.TrimSpace(query) + "%"
 	rows, err := s.db.QueryContext(ctx, `SELECT n.id, n.namespace, n.kind, n.name, n.path, n.package, n.summary, n.content, n.properties, n.start_line, n.end_line, n.degree, n.created_at, n.updated_at
         FROM graph_nodes_fts f JOIN graph_nodes n ON n.id = f.id
         WHERE graph_nodes_fts MATCH ? AND n.namespace = ?
-        ORDER BY bm25(graph_nodes_fts), n.degree DESC LIMIT ?`, ftsQuery, namespace, limit)
+          AND (? OR n.kind IN (SELECT value FROM json_each(?)))
+        ORDER BY bm25(graph_nodes_fts), n.degree DESC LIMIT ?`, ftsQuery, namespace, len(kinds) == 0, string(kindJSON), limit)
 	if err == nil {
 		defer rows.Close()
 		return collectGraphNodes(rows)
 	}
 	rows, fallbackErr := s.db.QueryContext(ctx, `SELECT id, namespace, kind, name, path, package, summary, content, properties, start_line, end_line, degree, created_at, updated_at
-        FROM graph_nodes WHERE namespace = ? AND (name LIKE ? OR summary LIKE ? OR content LIKE ?)
-        ORDER BY degree DESC, name LIMIT ?`, namespace, "%"+strings.TrimSpace(query)+"%", "%"+strings.TrimSpace(query)+"%", "%"+strings.TrimSpace(query)+"%", limit)
+        FROM graph_nodes n WHERE namespace = ? AND (name LIKE ? OR summary LIKE ? OR content LIKE ?)
+          AND (? OR n.kind IN (SELECT value FROM json_each(?)))
+        ORDER BY degree DESC, name LIMIT ?`, namespace, pattern, pattern, pattern, len(kinds) == 0, string(kindJSON), limit)
 	if fallbackErr != nil {
 		return nil, fmt.Errorf("find graph nodes: %w", err)
 	}
