@@ -1,0 +1,78 @@
+name: Comanda code review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number in this repository
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Fetch pull request diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        shell: bash
+        run: |
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'Enter a positive pull request number.' >&2
+            exit 1
+          fi
+          gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --color never > "$RUNNER_TEMP/pr.diff"
+          if [[ ! -s "$RUNNER_TEMP/pr.diff" ]]; then
+            echo 'The pull request has no diff to review.' >&2
+            exit 1
+          fi
+
+      - name: Install Comanda v0.0.261
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/kris-hansen/comanda/releases/download/v0.0.261/comanda-linux-amd64.tar.gz \
+            --output comanda-linux-amd64.tar.gz
+          echo '5af3832295040e618f6a38f91e73e894e58ea970ba7ad95a746dde4c911bc63b  comanda-linux-amd64.tar.gz' | sha256sum --check
+          tar -xzf comanda-linux-amd64.tar.gz comanda
+
+      - name: Generate review report
+        env:
+          COMANDA_ENV: ${{ runner.temp }}/comanda-review-config.yaml
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "$DEEPSEEK_API_KEY" ]]; then
+            echo 'Set the DEEPSEEK_API_KEY repository secret before running this workflow.' >&2
+            exit 1
+          fi
+          umask 077
+          trap 'rm -f -- "$COMANDA_ENV"' EXIT
+          jq -n '{providers: {deepseek: {api_key: env.DEEPSEEK_API_KEY, models: [{name: "deepseek-flash", type: "external", modes: ["text"]}]}}}' \
+            > "$COMANDA_ENV"
+          "$RUNNER_TEMP/comanda" process .github/comanda/review.yaml --runtime-dir "$RUNNER_TEMP" < "$RUNNER_TEMP/pr.diff"
+          # Comanda can log a processing error without returning a nonzero status.
+          if [[ ! -s "$RUNNER_TEMP/review.md" ]]; then
+            echo 'Comanda did not produce a review report.' >&2
+            exit 1
+          fi
+
+      - name: Upload review report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: comanda-review
+          path: ${{ runner.temp }}/review.md
+          if-no-files-found: error
