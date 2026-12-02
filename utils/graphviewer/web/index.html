@@ -55,7 +55,7 @@
   async function load(){try{overview=await json('/api/v1/overview');Object.keys(overview.node_kind_counts||{}).forEach(k=>kinds.add(k));setShown(graph(overview.nodes,overview.edges||[]),'overview');const total=Object.values(overview.node_kind_counts).reduce((a,b)=>a+b,0);document.querySelector('#namespace').textContent=overview.namespace+' · '+total.toLocaleString()+' nodes · architecture overview'}catch(e){status.textContent='Unable to load graph: '+e.message}}
   function filters(){const holder=document.querySelector('#kinds'),existing=new Set([...holder.querySelectorAll('input')].map(x=>x.value));[...kinds].sort().forEach(kind=>{if(existing.has(kind))return;const id='kind-'+kind,count=overview?.node_kind_counts?.[kind];holder.insertAdjacentHTML('beforeend',`<label><input id="${id}" value="${esc(kind)}" type="checkbox" checked aria-label="Toggle ${esc(kind)} nodes${count!=null?' ('+count+')':''}"> <span aria-hidden="true" style="color:${palette[kind]||'#ccd'}">●</span> ${esc(kind)}${count!=null?` <small>(${count})</small>`:''}</label>`);document.querySelector('#'+id).onchange=renderScene})}
   function activeKinds(){return new Set([...kinds].filter(k=>document.querySelector('#kind-'+k)?.checked))}
-  function setKindsChecked(predicate){[...kinds].forEach(k=>{const el=document.querySelector('#kind-'+k);if(el)el.checked=predicate(k)});renderScene()}
+  function resetKindFilters(){document.querySelectorAll('#kinds input').forEach(input=>{input.checked=true})}
   function stableNodes(nodes){return [...nodes].sort((a,b)=>String(a.path||a.name).localeCompare(String(b.path||b.name))||a.name.localeCompare(b.name))}
   function spread(nodes,x,top,step,pos){stableNodes(nodes).forEach((n,i)=>pos.set(n.id,{x,y:top+i*step}))}
   function labelWidth(node){return Math.max(72,String(node.name||'').length*7.2+24)}
@@ -83,13 +83,14 @@
   function activate(node){if(!node)return;remember();explore(node.id,0)}
   function goBack(){const previous=history.pop();if(!previous)return;shown=previous.shown;mode=previous.mode;selected=previous.selected;transform=previous.transform;scopeFocus=previous.scopeFocus;filters();renderScene();if(selected)select(selected);else details.innerHTML='<p>Click a component to enter it, or search for a symbol.</p>'}
   const layerPicker=document.querySelector('#layer'),scopeParam=()=> '&scope='+layer;
-  async function architecture(next=layer){if(loadingKey)return;loadingKey='layer';searchVersion++;document.querySelector('#results').innerHTML='';layerPicker.disabled=true;try{
+  async function architecture(next=layer){if(loadingKey){layerPicker.value=layer;return}loadingKey='layer';searchVersion++;document.querySelector('#results').innerHTML='';layerPicker.disabled=true;try{
     const scopes=next==='all'?['code','database','guidance']:[next];
     const pages=await Promise.all(scopes.map(scope=>json('/api/v1/overview?scope='+scope)));
+    if(next!==layer)resetKindFilters();
     layer=next;layerPicker.value=layer;document.querySelector('#ask').disabled=layer!=='all';document.querySelector('.search-help').textContent=layer==='all'?'Type to find nodes or ask the graph.':'Search within the selected layer.';history=[];selected=null;scopeFocus=null;transform={x:0,y:0,scale:1};
     setShown(pages.map(p=>graph(p.nodes,p.edges||[],p.truncated)).reduce(mergePages),'overview');
     details.textContent='Select a node or search result to explore.';
-  }catch(e){layerPicker.value=layer;status.textContent=e.message}finally{loadingKey='';layerPicker.disabled=false}
+  }catch(e){layerPicker.value=layer;status.textContent=e.message}finally{loadingKey='';layerPicker.disabled=false;renderScene()}
   queueSearch()}
   function mergePages(base,next){const nodes=new Map(base.nodes.map(n=>[n.id,n])),edges=new Map(base.edges.map(e=>[`${e.source}|${e.target}|${e.kind}`,e]));next.nodes.forEach(n=>nodes.set(n.id,n));next.edges.forEach(e=>edges.set(`${e.source}|${e.target}|${e.kind}`,e));return graph([...nodes.values()],[...edges.values()],base.truncated||next.truncated)}
   async function focusSubgraph(id){if(loadingKey)return;const node=nodeMap().get(id)||selected;let failed=false;loadingKey='focus:'+id;status.classList.add('loading');status.textContent=`Focusing ${node?.name||'node'}…`;try{const data=await json('/api/v1/subgraph?focus='+encodeURIComponent(id)+'&depth='+document.querySelector('#depth').value+scopeParam());remember();transform={x:0,y:0,scale:1};scopeFocus=data.focus;setShown(data.graph,'scope');select(data.focus)}catch(e){failed=true;status.textContent=e.message}finally{loadingKey='';status.classList.remove('loading');if(!failed)renderScene()}}
