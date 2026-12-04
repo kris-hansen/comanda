@@ -311,9 +311,8 @@ func (p *Processor) processActions(modelNames []string, actions []string) (*Acti
 					p.debugf(errMsg)
 					errors = append(errors, errMsg)
 
-					// If skipErrors is false and not explicitly set, we still continue but log a warning
 					if !skipErrors {
-						p.debugf("Continuing despite error because individual processing mode is designed to be resilient")
+						return nil, fmt.Errorf("processing file %s: %w", file.Path, err)
 					}
 					continue
 				}

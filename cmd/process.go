@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
 	"github.com/kris-hansen/comanda/utils/config"
@@ -62,11 +64,10 @@ Input can be provided via:
   comanda process agentic.yaml --stream-log /tmp/progress.log
   # In another terminal: tail -f /tmp/progress.log`,
 	Args: cobra.MinimumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		// Handle live TUI mode
 		if processLive {
-			runLiveProcess(args)
-			return
+			return runLiveProcess(args)
 		}
 
 		// The environment configuration is already loaded in rootCmd's PersistentPreRunE
@@ -76,25 +77,9 @@ Input can be provided via:
 			log.Println("[DEBUG] Using centralized environment configuration")
 		}
 
-		// Check if there's data on STDIN
-		stat, _ := os.Stdin.Stat()
 		var stdinData string
-		if (stat.Mode() & os.ModeCharDevice) == 0 {
-			// Read from STDIN
-			reader := bufio.NewReader(os.Stdin)
-			var builder strings.Builder
-			for {
-				input, err := reader.ReadString('\n')
-				if err != nil && err != io.EOF {
-					log.Fatalf("Error reading from STDIN: %v", err)
-				}
-				builder.WriteString(input)
-				if err == io.EOF {
-					break
-				}
-			}
-			stdinData = builder.String()
-		}
+		stdinRead := false
+		var failures []error
 
 		for _, file := range args {
 			log.Printf("\nProcessing workflow file: %s\n", file)
@@ -105,7 +90,7 @@ Input can be provided via:
 			}
 			yamlFile, err := os.ReadFile(file)
 			if err != nil {
-				log.Printf("Error reading YAML file %s: %v\n", file, err)
+				failures = append(failures, fmt.Errorf("reading YAML file %s: %w", file, err))
 				continue
 			}
 
@@ -113,13 +98,23 @@ Input can be provided via:
 			var dslConfig processor.DSLConfig
 			err = yaml.Unmarshal(yamlFile, &dslConfig)
 			if err != nil {
-				log.Printf("Error parsing YAML file %s: %v\n", file, err)
+				failures = append(failures, fmt.Errorf("parsing YAML file %s: %w", file, err))
 				continue
+			}
+
+			// Read the stream once, only when a workflow actually consumes it.
+			if !stdinRead && processUsesStdin(&dslConfig, varsFlags) {
+				var err error
+				stdinData, err = readProcessStdin()
+				if err != nil {
+					return errors.Join(errors.Join(failures...), err)
+				}
+				stdinRead = true
 			}
 
 			// Check if workflow uses .comanda paths and prompt for creation if needed
 			if err := ensureComandaDirIfNeeded(&dslConfig); err != nil {
-				log.Printf("Error: %v\n", err)
+				failures = append(failures, fmt.Errorf("preparing workflow file %s: %w", file, err))
 				continue
 			}
 
@@ -271,10 +266,11 @@ Input can be provided via:
 
 			// Run processor
 			if err := proc.Process(); err != nil {
-				log.Printf("Error processing workflow file %s: %v\n", file, err)
+				failures = append(failures, fmt.Errorf("processing workflow file %s: %w", file, err))
 				continue
 			}
 		}
+		return errors.Join(failures...)
 	},
 }
 
@@ -292,6 +288,56 @@ func init() {
 
 	// Add live TUI dashboard mode
 	processCmd.Flags().BoolVar(&processLive, "live", false, "Show live TUI dashboard with progress, resources, and activity")
+}
+
+// processUsesStdin identifies entry steps that can consume the initial
+// stream; STDIN in later sequential steps refers to the previous output.
+func processUsesStdin(dsl *processor.DSLConfig, flags []string) bool {
+	for _, flag := range flags {
+		if key, value, ok := strings.Cut(flag, "="); ok && key != "" && value == processor.InputSTDIN {
+			return true
+		}
+	}
+	usesStdin := func(step processor.Step) bool {
+		inputs := normalizeInput(step.Config.Input)
+		if len(inputs) != 1 {
+			return false
+		}
+		input := inputs[0]
+		if strings.HasPrefix(input, processor.InputSTDIN) {
+			return true
+		}
+		if processor.IsToolInput(input) {
+			_, uses, err := processor.ParseToolInput(input)
+			return err == nil && uses
+		}
+		return false
+	}
+	for _, steps := range dsl.ParallelSteps {
+		for _, step := range steps {
+			if usesStdin(step) {
+				return true
+			}
+		}
+	}
+	// Legacy loops are seeded with the CLI's initial input before sequential
+	// steps run, even when their substeps don't explicitly name STDIN.
+	return len(dsl.AgenticLoops) > 0 || (len(dsl.Steps) > 0 && usesStdin(dsl.Steps[0]))
+}
+
+func readProcessStdin() (string, error) {
+	stat, err := os.Stdin.Stat()
+	if err != nil {
+		return "", fmt.Errorf("checking STDIN: %w", err)
+	}
+	if stat.Mode()&os.ModeCharDevice != 0 {
+		return "", nil
+	}
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return "", fmt.Errorf("reading STDIN: %w", err)
+	}
+	return string(data), nil
 }
 
 // parseVarsFlags parses the --vars flags into a map, handling STDIN as a special value
@@ -312,9 +358,9 @@ func parseVarsFlags(flags []string, stdinData string) map[string]string {
 }
 
 // runLiveProcess runs the workflow with a live TUI dashboard
-func runLiveProcess(args []string) {
+func runLiveProcess(args []string) error {
 	if len(args) == 0 {
-		log.Fatal("No workflow file specified")
+		return fmt.Errorf("no workflow file specified")
 	}
 
 	workflowFile := args[0]
@@ -323,7 +369,7 @@ func runLiveProcess(args []string) {
 	// Create temp stream log file for monitoring
 	tmpFile, err := os.CreateTemp("", "comanda-stream-*.log")
 	if err != nil {
-		log.Fatalf("Failed to create temp stream log: %v", err)
+		return fmt.Errorf("failed to create temp stream log: %w", err)
 	}
 	tmpLogPath := tmpFile.Name()
 	tmpFile.Close()
@@ -379,10 +425,7 @@ func runLiveProcess(args []string) {
 	}
 
 	// Wait for processing to complete
-	if err := <-processDone; err != nil {
-		log.Printf("\nWorkflow error: %v\n", err)
-		os.Exit(1)
-	}
+	return <-processDone
 }
 
 // runWorkflowWithStreamLog runs a single workflow with stream logging
@@ -482,17 +525,16 @@ func ensureComandaDirIfNeeded(dslConfig *processor.DSLConfig) error {
 		return nil // Workflow doesn't use .comanda paths
 	}
 
-	// Prompt user
-	log.Printf("\nThis workflow uses .comanda/ paths, but the directory doesn't exist.\n")
-	log.Printf("Create .comanda/ directory? [Y/n]: ")
-
-	reader := bufio.NewReader(os.Stdin)
-	response, err := reader.ReadString('\n')
-	if err != nil {
-		// If we can't read (e.g., piped input), default to yes
-		response = "y"
+	// Keep the existing default of creating the directory, but only prompt
+	// on a real terminal; a background pipe may never provide a response.
+	response := "y"
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		log.Printf("\nThis workflow uses .comanda/ paths, but the directory doesn't exist.\n")
+		log.Printf("Create .comanda/ directory? [Y/n]: ")
+		if line, err := bufio.NewReader(os.Stdin).ReadString('\n'); err == nil {
+			response = strings.TrimSpace(strings.ToLower(line))
+		}
 	}
-	response = strings.TrimSpace(strings.ToLower(response))
 
 	if response == "" || response == "y" || response == "yes" {
 		if err := os.MkdirAll(".comanda", 0755); err != nil {
