@@ -286,12 +286,8 @@ func (c *ClaudeCodeProvider) getModelFlag(modelName string) string {
 	}
 	variant := strings.TrimPrefix(strings.ToLower(modelName), "claude-code-")
 	switch variant {
-	case "opus":
-		return "claude-opus-4-5-20251101"
-	case "sonnet":
-		return "claude-sonnet-4-5-20250929"
-	case "haiku":
-		return "claude-haiku-4-5-20251001"
+	case "opus", "sonnet", "haiku":
+		return variant
 	default:
 		if strings.Contains(variant, "-") {
 			return variant

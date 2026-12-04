@@ -115,17 +115,17 @@ func TestClaudeCodeBuildArgs(t *testing.T) {
 		{
 			name:     "opus variant",
 			model:    "claude-code-opus",
-			contains: []string{"--print", "--model", "claude-opus-4-5-20251101"},
+			contains: []string{"--print", "--model", "opus"},
 		},
 		{
 			name:     "sonnet variant",
 			model:    "claude-code-sonnet",
-			contains: []string{"--print", "--model", "claude-sonnet-4-5-20250929"},
+			contains: []string{"--print", "--model", "sonnet"},
 		},
 		{
 			name:     "haiku variant",
 			model:    "claude-code-haiku",
-			contains: []string{"--print", "--model", "claude-haiku-4-5-20251001"},
+			contains: []string{"--print", "--model", "haiku"},
 		},
 	}
 
@@ -203,9 +203,10 @@ func TestClaudeCodeGetModelFlag(t *testing.T) {
 		expected string
 	}{
 		{"base claude-code", "claude-code", ""},
-		{"opus", "claude-code-opus", "claude-opus-4-5-20251101"},
-		{"sonnet", "claude-code-sonnet", "claude-sonnet-4-5-20250929"},
-		{"haiku", "claude-code-haiku", "claude-haiku-4-5-20251001"},
+		{"opus", "claude-code-opus", "opus"},
+		{"sonnet", "claude-code-sonnet", "sonnet"},
+		{"haiku", "claude-code-haiku", "haiku"},
+		{"pinned benchmark model", "claude-code-claude-sonnet-5-5", "claude-sonnet-5-5"},
 		{"custom full model name", "claude-code-custom-model-123", "custom-model-123"},
 		{"single word variant", "claude-code-test", ""},
 		{"not claude-code model", "gpt-4", ""},
@@ -239,7 +240,7 @@ func TestClaudeCodeBuildArgsAgentic(t *testing.T) {
 			model:           "claude-code-sonnet",
 			allowedPaths:    []string{"./"},
 			tools:           nil,
-			contains:        []string{"-p", "--add-dir", "--dangerously-skip-permissions", "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash", "--output-format", "json", "--model", "claude-sonnet-4-5-20250929"},
+			contains:        []string{"-p", "--add-dir", "--dangerously-skip-permissions", "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash", "--output-format", "json", "--model", "sonnet"},
 			notContains:     []string{"--print"},
 			checkAbsPaths:   true,
 			expectedPathCnt: 1,
