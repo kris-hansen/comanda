@@ -111,6 +111,12 @@ func validateConfig(config *ChunkConfig) error {
 		config.Overlap = 0
 	}
 
+	// Each chunk must advance by at least one unit, otherwise the split loops
+	// never progress (overlap == size) or index before the start (overlap > size)
+	if config.Overlap >= config.Size {
+		return fmt.Errorf("chunk overlap (%d) must be smaller than chunk size (%d)", config.Overlap, config.Size)
+	}
+
 	if config.MaxChunks <= 0 {
 		config.MaxChunks = 100 // Default to 100 chunks maximum
 	}
